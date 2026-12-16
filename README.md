@@ -7,6 +7,7 @@ Tabs for every window on Windows. Drag one window's tab onto another window and 
 ## What it does
 
 - A tab above every app window (always, on hover, or never). Drag a tab onto another window's tabs or title bar to group; drag along the strip to reorder; drop it on the desktop to take it out; close a tab with its × or a middle-click; double-click to maximize; scroll over the tabs to switch.
+- The + after the tabs opens another window of the same app (Notepad, File Explorer, Chrome, Edge, Firefox, VS Code, Terminal and most others) as a new tab right next to the one you are on.
 - A group shares one frame. Only the active tab's window is shown; the others are hidden behind it and come to the front, in the same place and size, the instant you click their tab. Waiting tabs are parked off-screen rather than hidden, because Windows 11 plays its open animation (and briefly shows nothing) every time a hidden window is shown again; moving a window is never animated.
 - Hotkeys: Ctrl+Alt+PageDown / PageUp switch tabs, Ctrl+Alt+D takes the active window out, Ctrl+Alt+G pauses GrpTabs, Ctrl+Alt+1 to 9 jump straight to a tab. All configurable.
 - Settings: General (start with Windows, tray icon, updates, pause, exit), Appearance (rainbow tabs by default, each tab its own colour; or one colour for every tab from ten presets, your Windows accent colour or any colour; opacity, tab width, icons, theme, live preview), Behavior, Exceptions (programs that never get tabs), Groups (programs whose windows group automatically, open groups) and Hotkeys.

@@ -136,7 +136,11 @@ internal sealed class TabStrip : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) KeepAbove();
+        if (!Visible) return;
+        // Showing a form without a taskbar button makes WinForms give it its own hidden owner,
+        // replacing the window set in OnHandleCreated: own our window again.
+        if (IsHandleCreated && Native.GetWindow(Handle, Native.GW_OWNER) != Target) Native.SetWindowLongPtr(Handle, Native.GWLP_HWNDPARENT, Target);
+        KeepAbove();
     }
 
     /// <summary>
@@ -209,7 +213,11 @@ internal sealed class TabStrip : Form
         image?.Dispose();
         image = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height), PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(image);
-        g.Clear(Color.Transparent);
+        // Not fully clear: Windows lets the pointer fall through fully see-through pixels of a layered
+        // window, so the gaps around the bubbles would count as "left the tabs" and hover tabs would
+        // vanish on the way to a tab or the + button. A faint wash (invisible at any opacity setting)
+        // keeps the whole strip under the pointer.
+        g.Clear(Color.FromArgb(6, 0, 0, 0));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;

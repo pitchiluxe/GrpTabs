@@ -29,6 +29,8 @@ internal sealed class Engine : IDisposable
     private readonly System.Windows.Forms.Timer hoverTimer = new() { Interval = 120 };
     private readonly HotkeyWindow hotkeys;
     private IntPtr hovered;
+    /// <summary>When the pointer left the hovered window (0: it has not), for the grace period before its tabs hide.</summary>
+    private long leftSince;
     private TabStrip? hoveredStrip;
     private DragGhost? ghost;
     private TabStrip? dropStrip;
@@ -314,7 +316,15 @@ internal sealed class Engine : IDisposable
         Native.GetCursorPos(out var p);
         var root = Native.GetAncestor(Native.WindowFromPoint(p), Native.GA_ROOT);
         if (strips.Values.FirstOrDefault(s => s.IsHandleCreated && s.Handle == root) is { } overStrip) root = overStrip.Target;
-        if (root == hovered) return;
+        if (root == hovered) { leftSince = 0; return; }
+        // Grace period: crossing a gap, or the window's edge on the way up to the tabs, must not hide them.
+        long now = Environment.TickCount64;
+        if (hovered != IntPtr.Zero && strips.TryGetValue(hovered, out var shown) && shown.Visible)
+        {
+            if (leftSince == 0) { leftSince = now; return; }
+            if (now - leftSince < 400) return;
+        }
+        leftSince = 0;
         Log.Write($"hover {root} ({Native.Title(root)}) eligible={WindowInfo.Eligible(root)} strip={strips.ContainsKey(root)}");
         var old = hovered;
         hovered = root;
@@ -396,6 +406,17 @@ internal sealed class Engine : IDisposable
         Native.SetWindowPos(hwnd, after, l, t, r - l, b - t, flags);
     }
 
+    /// <summary>A remembered place that is itself the parking spot: never a place to put a window back.</summary>
+    private static bool OffScreen(Native.RECT r) => r.Left <= ParkAt + 10000 && r.Top <= ParkAt + 10000;
+
+    /// <summary>Bring a window that is still parked onto the main screen, at its current size.</summary>
+    private static void Rescue(IntPtr hwnd)
+    {
+        if (!IsParked(hwnd)) return;
+        var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
+        Native.SetWindowPos(hwnd, IntPtr.Zero, work.Left + 60, work.Top + 60, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+    }
+
     private static bool IsParked(IntPtr hwnd) => Native.GetWindowRect(hwnd, out var r) && r.Left <= ParkAt + 10000 && r.Top <= ParkAt + 10000;
 
     private void Show(IntPtr hwnd)
@@ -413,7 +434,7 @@ internal sealed class Engine : IDisposable
     /// <summary>Put a parked window back where it was when it was parked (exit, update, taking it out).</summary>
     private void Unpark(IntPtr hwnd)
     {
-        if (!lastPlace.TryGetValue(hwnd, out var p) || p.Place.length == 0) { Native.ShowWindow(hwnd, Native.SW_SHOWNA); return; }
+        if (!lastPlace.TryGetValue(hwnd, out var p) || p.Place.length == 0 || OffScreen(p.Place.rcNormalPosition)) { Native.ShowWindow(hwnd, Native.SW_SHOWNA); Rescue(hwnd); return; }
         if (Native.IsZoomed(hwnd)) { MoveMaximized(hwnd, new Rectangle(p.Frame.Left, p.Frame.Top, p.Frame.Width, p.Frame.Height), IntPtr.Zero); return; }
         var wp = p.Place;
         wp.showCmd = wp.showCmd == Native.SW_SHOWMAXIMIZED ? Native.SW_SHOWMAXIMIZED : Native.SW_SHOWNOACTIVATE;
@@ -427,7 +448,9 @@ internal sealed class Engine : IDisposable
     /// </summary>
     private void HideMember(IntPtr hwnd)
     {
-        Remember(hwnd);
+        // A tab that is already parked keeps the place it had before: remembering it now would
+        // record the off-screen spot, and exit or crash recovery would put it back there.
+        if (!hiddenByUs.Contains(hwnd) && !IsParked(hwnd)) Remember(hwnd);
         hiddenByUs.Add(hwnd);
         SaveHidden();
         DropStrip(hwnd);
@@ -863,6 +886,8 @@ internal sealed class Engine : IDisposable
                 if (!Native.IsWindowVisible(h)) Native.ShowWindow(h, Native.SW_SHOWNA);   // hidden by GrpTabs 1.1 or older
                 else if (IsParked(h) && Native.IsZoomed(h) && e.R > e.L && e.B > e.T)
                     MoveMaximized(h, new Rectangle(e.L, e.T, e.R - e.L, e.B - e.T), IntPtr.Zero);
+                else if (IsParked(h) && (e.R <= e.L || e.B <= e.T || OffScreen(new Native.RECT { Left = e.L, Top = e.T, Right = e.R, Bottom = e.B })))
+                    Rescue(h);   // no usable place saved: the main screen rather than nowhere
                 else if (IsParked(h) && e.R > e.L && e.B > e.T)
                 {
                     var wp = Native.WINDOWPLACEMENT.Default;
