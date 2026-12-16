@@ -88,5 +88,35 @@ internal static class TabPainter
         g.SmoothingMode = old;
     }
 
+    /// <summary>
+    /// The + button after the tabs: a small round bubble in the active tab's tint,
+    /// filled with the tab's colour while the pointer is on it.
+    /// </summary>
+    public static void DrawPlus(Graphics g, Rectangle r, TabPalette pal, bool hover, float scale, int opacity = 255)
+    {
+        var old = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
+        if (hover)
+        {
+            using var shadow = new SolidBrush(Fade(Color.FromArgb(50, TabColors.Mix(pal.On, Color.Black, 0.45)), opacity));
+            g.FillEllipse(shadow, rf.X, rf.Y + 1.5f * scale, rf.Width, rf.Height);
+            using var fill = new LinearGradientBrush(new RectangleF(rf.X, rf.Y - 1, rf.Width, rf.Height + 2), Fade(pal.OnTop, opacity), Fade(pal.OnBottom, opacity), 90f);
+            g.FillEllipse(fill, rf);
+        }
+        else
+        {
+            using var fill = new LinearGradientBrush(new RectangleF(rf.X, rf.Y - 1, rf.Width, rf.Height + 2), Fade(TabColors.Mix(pal.Tab, Color.White, 0.18), opacity), Fade(pal.Tab, opacity), 90f);
+            g.FillEllipse(fill, rf);
+            using var edge = new Pen(Fade(pal.Line, opacity), Math.Max(1f, scale));
+            g.DrawEllipse(edge, rf);
+        }
+        using var pen = new Pen(Fade(hover ? pal.OnInk : pal.TabInk, opacity), Math.Max(1.4f, 1.7f * scale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        float cx = rf.X + rf.Width / 2f, cy = rf.Y + rf.Height / 2f, arm = rf.Width * 0.24f;
+        g.DrawLine(pen, cx - arm, cy, cx + arm, cy);
+        g.DrawLine(pen, cx, cy - arm, cx, cy + arm);
+        g.SmoothingMode = old;
+    }
+
     private static Color Fade(Color c, int opacity) => opacity >= 255 ? c : Color.FromArgb(c.A * opacity / 255, c);
 }

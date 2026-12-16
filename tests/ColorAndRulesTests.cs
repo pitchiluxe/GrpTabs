@@ -114,3 +114,44 @@ public class FullScreenRuleTests
         Assert.Equal(StripMode.Hover, Rules.Mode(new Settings { HideInFullScreen = false }, g, w));
     }
 }
+
+public class NewTabTests
+{
+    [Theory]
+    [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", @"C:\Program Files\Google\Chrome\Application\chrome.exe", "--new-window")]
+    [InlineData(@"C:\Program Files\Mozilla Firefox\firefox.exe", @"C:\Program Files\Mozilla Firefox\firefox.exe", "-new-window")]
+    [InlineData(@"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe", @"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe", "--new-window")]
+    [InlineData(@"C:\Windows\System32\notepad.exe", @"C:\Windows\System32\notepad.exe", "")]
+    [InlineData(@"C:\Windows\explorer.exe", @"C:\Windows\explorer.exe", "")]
+    [InlineData(@"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0\WindowsTerminal.exe", "wt.exe", "-w new")]
+    public void Plus_button_starts_the_right_command(string path, string file, string args) =>
+        Assert.Equal((file, args), NewWindow.Command(path));
+
+    [Fact]
+    public void Store_app_hosts_cannot_be_asked_for_a_window()
+    {
+        Assert.False(NewWindow.CanOpen("ApplicationFrameHost.exe"));
+        Assert.False(NewWindow.CanOpen(""));
+        Assert.True(NewWindow.CanOpen("notepad.exe"));
+    }
+
+    [Fact]
+    public void Only_a_new_window_of_the_same_program_becomes_the_tab()
+    {
+        IntPtr beside = 10, old = 11, fresh = 12;
+        var p = new PendingNewTab("Code.exe", beside, Deadline: 1000, Existing: new HashSet<IntPtr> { beside, old });
+        Assert.True(p.Claims(fresh, "code.exe", 500));
+        Assert.False(p.Claims(old, "Code.exe", 500));      // was already open
+        Assert.False(p.Claims(beside, "Code.exe", 500));
+        Assert.False(p.Claims(fresh, "notepad.exe", 500)); // another program
+        Assert.False(p.Claims(fresh, "Code.exe", 1001));   // too late
+    }
+
+    [Fact]
+    public void The_plus_button_is_on_by_default_and_survives_a_round_trip()
+    {
+        Assert.True(new Settings().NewTabButton);
+        var st = new Settings { NewTabButton = false };
+        Assert.False(Settings.Parse(st.ToJson()).NewTabButton);
+    }
+}

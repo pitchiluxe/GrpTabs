@@ -30,6 +30,8 @@ public sealed class Settings
     public int Version { get; set; }
     /// <summary>A close button on each tab (shown on the active tab and the one under the pointer).</summary>
     public bool CloseButtons { get; set; } = true;
+    /// <summary>A + button after the tabs opens another window of the active tab's program as a new tab.</summary>
+    public bool NewTabButton { get; set; } = true;
     /// <summary>Scrolling the mouse wheel over the tabs switches between them.</summary>
     public bool WheelSwitches { get; set; } = true;
     /// <summary>Ctrl+Alt+1 to 9 jump to that tab of the active group.</summary>

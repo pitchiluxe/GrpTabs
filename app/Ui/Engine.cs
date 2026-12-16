@@ -34,6 +34,9 @@ internal sealed class Engine : IDisposable
     private TabStrip? dropStrip;
     private IntPtr dragging;
     private bool selfChange;
+    /// <summary>A + button click waiting for its program's new window.</summary>
+    private PendingNewTab? pendingNewTab;
+    private System.Windows.Forms.Timer? newTabTimer;
 
     public Settings Settings { get; private set; }
     public bool Paused { get; private set; }
@@ -101,6 +104,8 @@ internal sealed class Engine : IDisposable
 
     private void Handle(uint ev, IntPtr hwnd)
     {
+        if (pendingNewTab is not null && ev is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_UNCLOAKED or Native.EVENT_OBJECT_NAMECHANGE or Native.EVENT_SYSTEM_FOREGROUND
+            && TryClaimNewTab(hwnd)) return;
         switch (ev)
         {
             case Native.EVENT_OBJECT_LOCATIONCHANGE:
@@ -519,6 +524,85 @@ internal sealed class Engine : IDisposable
             foreach (var m in g.Members.Skip(1).ToList()) Detach(m);
     }
 
+    // ------------------------------------------------------------------ + button
+
+    /// <summary>
+    /// The + button: start another window of the active tab's program. When it appears it
+    /// becomes a tab right after the active one and is shown in the group's frame.
+    /// </summary>
+    public void NewTab(IntPtr target)
+    {
+        if (Paused) return;
+        // A double click on + would otherwise open two windows: wait for the first one.
+        if (pendingNewTab is { } p && !p.Expired(Environment.TickCount64)) return;
+        var beside = ActiveOf(target);
+        var path = WindowInfo.ExePath(beside);
+        var exe = Path.GetFileName(path);
+        var app = exe.Length > 0 ? Path.GetFileNameWithoutExtension(exe) : "This app";
+        if (!NewWindow.CanOpen(exe))
+        {
+            Tray.Notify("GrpTabs", $"{app} cannot be asked for another window. Open one yourself and drag its tab here.");
+            return;
+        }
+        pendingNewTab = new PendingNewTab(exe, beside, Environment.TickCount64 + PendingNewTab.WaitMs, WindowInfo.AllOf(exe));
+        Log.Write($"new tab: starting {path} beside {beside}");
+        if (!Launch(path))
+        {
+            pendingNewTab = null;
+            Tray.Notify("GrpTabs", $"Could not start another {app} window.");
+            return;
+        }
+        newTabTimer?.Dispose();
+        newTabTimer = new System.Windows.Forms.Timer { Interval = PendingNewTab.WaitMs + 200 };
+        newTabTimer.Tick += (_, _) =>
+        {
+            newTabTimer?.Stop();
+            if (pendingNewTab is null) return;
+            pendingNewTab = null;
+            Tray.Notify("GrpTabs", $"{app} did not open a new window. Some apps only ever have one window, or bring their open one forward instead.");
+        };
+        newTabTimer.Start();
+    }
+
+    /// <summary>Start the program for one more window: its own file, or by name through the shell when that is refused (Store apps).</summary>
+    private static bool Launch(string path)
+    {
+        var (file, args) = NewWindow.Command(path);
+        foreach (var f in new[] { file, Path.GetFileName(file) }.Distinct())
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(f, args) { UseShellExecute = true };
+                var dir = Path.GetDirectoryName(f);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) psi.WorkingDirectory = dir;
+                System.Diagnostics.Process.Start(psi)?.Dispose();
+                return true;
+            }
+            catch (Exception ex) { Log.Write($"new tab: could not start {f}: {ex.Message}"); }
+        }
+        return false;
+    }
+
+    /// <summary>A window appeared or changed: if it is the one the + button asked for, make it a tab.</summary>
+    private bool TryClaimNewTab(IntPtr hwnd)
+    {
+        var p = pendingNewTab!;
+        long now = Environment.TickCount64;
+        if (p.Expired(now)) return false;
+        if (groups.GroupOf(hwnd) is not null || hiddenByUs.Contains(hwnd)) return false;
+        if (!p.Claims(hwnd, WindowInfo.Exe(hwnd), now)) return false;
+        // A new window can show itself before it has a title or a size: wait for a later event.
+        if (!WindowInfo.Eligible(hwnd)) return false;
+        pendingNewTab = null;
+        newTabTimer?.Stop();
+        var beside = Native.IsWindow(p.Beside) ? ActiveOf(p.Beside) : IntPtr.Zero;
+        if (beside == IntPtr.Zero || !Native.IsWindowVisible(beside)) { Refresh(hwnd); return true; }
+        int at = groups.TabsFor(beside).ToList().IndexOf(beside) + 1;
+        Log.Write($"new tab: {hwnd} joins beside {beside} at {at}");
+        if (!GroupInto(hwnd, beside, at)) Refresh(hwnd);
+        return true;
+    }
+
     private void AutoGroup(IntPtr hwnd)
     {
         if (!WindowInfo.Eligible(hwnd)) return;
@@ -810,6 +894,7 @@ internal sealed class Engine : IDisposable
     public void Dispose()
     {
         Palette.SystemChanged -= OnSystemThemeChanged;
+        newTabTimer?.Dispose();
         hoverTimer.Stop();
         foreach (var h in hooks) Native.UnhookWinEvent(h);
         hooks.Clear();

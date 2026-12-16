@@ -28,22 +28,33 @@ internal static class WindowInfo
     }
 
     /// <summary>The program file name ("notepad.exe"), cached per process.</summary>
-    public static string Exe(IntPtr hwnd)
+    public static string Exe(IntPtr hwnd) => Path.GetFileName(ExePath(hwnd));
+
+    /// <summary>The program's full path ("C:\Windows\System32\notepad.exe"), cached per process; "" when Windows will not say.</summary>
+    public static string ExePath(IntPtr hwnd)
     {
         uint pid = Pid(hwnd);
-        if (ExeCache.TryGetValue(pid, out var name)) return name;
-        name = "";
+        if (ExeCache.TryGetValue(pid, out var path)) return path;
+        path = "";
         var h = OpenProcess(0x1000, false, pid);
         if (h != IntPtr.Zero)
         {
             var sb = new StringBuilder(1024);
             int size = sb.Capacity;
-            if (QueryFullProcessImageName(h, 0, sb, ref size)) name = Path.GetFileName(sb.ToString());
+            if (QueryFullProcessImageName(h, 0, sb, ref size)) path = sb.ToString();
             CloseHandle(h);
         }
         if (ExeCache.Count > 512) ExeCache.Clear();
-        ExeCache[pid] = name;
-        return name;
+        ExeCache[pid] = path;
+        return path;
+    }
+
+    /// <summary>Every top-level window of a program, shown or not (to tell its new windows from the ones it already had).</summary>
+    public static HashSet<IntPtr> AllOf(string exe)
+    {
+        var set = new HashSet<IntPtr>();
+        Native.EnumWindows((h, _) => { if (string.Equals(Exe(h), exe, StringComparison.OrdinalIgnoreCase)) set.Add(h); return true; }, IntPtr.Zero);
+        return set;
     }
 
     public static float Scale(IntPtr hwnd)

@@ -327,7 +327,8 @@ internal sealed class SettingsForm : Form
         c.Add(Check("Double-click a tab to maximize or restore", pending.DoubleClickMaximizes, v => { pending.DoubleClickMaximizes = v; Changed(); }));
         c.Add(Check("Drag a tab out of its group onto the desktop to take it out", pending.DragOutDetaches, v => { pending.DragOutDetaches = v; Changed(); }));
         c.Add(Check("Show a close button on tabs", pending.CloseButtons, v => { pending.CloseButtons = v; Changed(); }, "On the active tab and the one under the pointer."));
-        c.Add(Check("Scroll the mouse wheel over the tabs to switch", pending.WheelSwitches, v => { pending.WheelSwitches = v; Changed(); }));
+        c.Add(Check("Show a + button after the tabs", pending.NewTabButton, v => { pending.NewTabButton = v; Changed(); }, "Opens another window of the same app as a new tab, right next to the one you are on."));
+        c.Add(Check("Scroll the mouse wheel over the tabs to switch",pending.WheelSwitches, v => { pending.WheelSwitches = v; Changed(); }));
         c.Add(Check("Hide tabs over full-screen windows", pending.HideInFullScreen, v => { pending.HideInFullScreen = v; Changed(); }, "Games, videos and presentations that cover the whole screen."));
     }
 
@@ -570,6 +571,11 @@ internal sealed class PreviewPanel : Panel
                 g.DrawString(titles[i], on ? bold : font, ink, new RectangleF(tx, r.Y, Math.Max(1, right - tx), r.Height), fmt);
             if (s.CloseButtons && on) TabPainter.DrawClose(g, new Rectangle(r.Right - 23, r.Y + r.Height / 2 - 8, 16, 16), pal, true, false, 1f);
             x += w + 4;
+        }
+        if (s.NewTabButton && x + 26 <= Width - 14)
+        {
+            var pal = s.TabColor == "" ? Palette.For(TabColors.RainbowColor(0), s) : basePal;
+            TabPainter.DrawPlus(g, new Rectangle(x + 2, 14, 22, 22), pal, false, 1f, alpha);
         }
     }
 }

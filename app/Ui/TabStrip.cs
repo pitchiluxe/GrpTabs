@@ -29,6 +29,9 @@ internal sealed class TabStrip : Form
     private bool hot;
     private IntPtr hoverTab;
     private bool hoverClose;
+    /// <summary>The + button after the tabs (empty when it is turned off).</summary>
+    private Rectangle plus;
+    private bool hoverPlus;
     private IntPtr tipFor;
 
     public IntPtr Target { get; private set; }
@@ -91,8 +94,16 @@ internal sealed class TabStrip : Form
         var f = Native.Frame(Target);
         int h = (int)Math.Round(28 * UiScale);
         int maxWidth = Math.Max((int)(120 * UiScale), f.Width - (int)(150 * UiScale));
-        LayoutTabs(st, h, maxWidth);
+        // The + button always gets its place: the tabs share what is left.
+        LayoutTabs(st, h, st.NewTabButton ? maxWidth - (int)(30 * UiScale) : maxWidth);
         int width = layout.Count > 0 ? Math.Min(layout[^1].Box.Right + 2, maxWidth) : 10;
+        plus = Rectangle.Empty;
+        if (st.NewTabButton && layout.Count > 0)
+        {
+            int sz = (int)Math.Round(22 * UiScale);
+            plus = new Rectangle(Math.Min(layout[^1].Box.Right, maxWidth) + (int)(5 * UiScale), (int)((h - 2 * UiScale - sz) / 2), sz, sz);
+            width = plus.Right + (int)(3 * UiScale);
+        }
         var work = Screen.FromHandle(Target).WorkingArea;
         int top = f.Top - h;
         int left = f.Left + (int)(12 * UiScale);
@@ -150,7 +161,7 @@ internal sealed class TabStrip : Form
     {
         var active = engine.ActiveOf(Target);
         return string.Join('|', size.Width, size.Height, UiScale, st.TabColor, st.Theme, Palette.IsDark(st.Theme), st.ShowIcons, st.CloseButtons, st.TabWidth,
-            DropHighlight, hoverTab, hoverClose, active, string.Join(',', Tabs.Select(t => $"{t}:{engine.ColourOf(t).ToArgb()}:{Native.Title(t)}")));
+            DropHighlight, hoverTab, hoverClose, st.NewTabButton, hoverPlus, active, string.Join(',', Tabs.Select(t => $"{t}:{engine.ColourOf(t).ToArgb()}:{Native.Title(t)}")));
     }
 
     private Font? font, boldFont;
@@ -237,9 +248,19 @@ internal sealed class TabStrip : Form
                 g.DrawString(Native.Title(hwnd), on ? ActiveFont : TabFont, ink, new RectangleF(textLeft, rect.Y, Math.Max(1, textRight - textLeft), rect.Height), fmt);
             if (showClose) TabPainter.DrawClose(g, close, pal, on, hoverClose && hover, UiScale);
         }
+        if (!plus.IsEmpty && plus.Right <= size.Width)
+            TabPainter.DrawPlus(g, plus, Palette.For(engine.ColourOf(active), st), hoverPlus, UiScale);
     }
 
     public IntPtr TabAt(Point client) => layout.FirstOrDefault(l => l.Box.Contains(client)).Hwnd;
+
+    private bool OverPlus(Point client) => !plus.IsEmpty && engine.Settings.NewTabButton && plus.Contains(client);
+
+    private string PlusTip()
+    {
+        var app = Path.GetFileNameWithoutExtension(WindowInfo.Exe(engine.ActiveOf(Target)));
+        return app.Length > 0 ? $"New tab: open another {app} window" : "New tab";
+    }
 
     private bool OverClose(Point client) => layout.Any(l => l.Close.Contains(client) && engine.Settings.CloseButtons);
 
@@ -263,16 +284,20 @@ internal sealed class TabStrip : Form
         }
         var t = TabAt(e.Location);
         bool c = t != IntPtr.Zero && OverClose(e.Location);
-        if (t != hoverTab || c != hoverClose)
+        bool p = OverPlus(e.Location);
+        if (t != hoverTab || c != hoverClose || p != hoverPlus)
         {
             hoverTab = t;
             hoverClose = c;
+            hoverPlus = p;
             Reposition();
         }
-        if (t != tipFor)
+        // The + button's tip is told apart from "no tab" by a marker value.
+        var tipNow = p ? new IntPtr(-1) : t;
+        if (tipNow != tipFor)
         {
-            tipFor = t;
-            tip.SetToolTip(this, t == IntPtr.Zero ? null : c ? "Close" : Native.Title(t));
+            tipFor = tipNow;
+            tip.SetToolTip(this, p ? PlusTip() : t == IntPtr.Zero ? null : c ? "Close" : Native.Title(t));
         }
     }
 
@@ -284,6 +309,7 @@ internal sealed class TabStrip : Form
         hot = false;
         hoverTab = IntPtr.Zero;
         hoverClose = false;
+        hoverPlus = false;
         tipFor = IntPtr.Zero;
         tip.Hide(this);
         tip.SetToolTip(this, null);
@@ -313,6 +339,7 @@ internal sealed class TabStrip : Form
             downTab = IntPtr.Zero;
             if (dragging) { dragging = false; engine.Drop(was, Cursor.Position); }
             else if (tab != IntPtr.Zero && OverClose(e.Location)) engine.CloseTab(tab);
+            else if (was == IntPtr.Zero && OverPlus(e.Location)) engine.NewTab(Target);
             else if (was != IntPtr.Zero) engine.ActivateTab(was);
         }
         else if (e.Button == MouseButtons.Middle && tab != IntPtr.Zero && engine.Settings.MiddleClickCloses) engine.CloseTab(tab);
