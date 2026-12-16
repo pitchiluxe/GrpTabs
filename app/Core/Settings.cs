@@ -92,7 +92,7 @@ public sealed class Settings
     public static Settings Load()
     {
         try { return File.Exists(FilePath) ? Parse(File.ReadAllText(FilePath)) : new Settings(); }
-        catch (IOException) { return new Settings(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new Settings(); }
     }
 
     public void Save()

@@ -68,6 +68,14 @@ internal sealed class Engine : IDisposable
         foreach (var w in WindowInfo.TopLevel()) Refresh(w);
         hotkeys.Register(Settings, Paused);
         hoverTimer.Start();
+        // Light/dark mode or accent colour changed in Windows: redraw every strip right away.
+        Palette.Watch();
+        Palette.SystemChanged += OnSystemThemeChanged;
+    }
+
+    private void OnSystemThemeChanged()
+    {
+        foreach (var s in strips.Values.ToList()) if (s.IsHandleCreated && !s.IsDisposed) s.Reposition();
     }
 
     public List<string> HotkeyFailures => hotkeys.Failures;
@@ -159,7 +167,8 @@ internal sealed class Engine : IDisposable
 
     private void Destroyed(IntPtr hwnd)
     {
-        icons.Remove(hwnd);
+        // The cached icon is a GDI+ bitmap: free it with its window, or every closed window leaks one.
+        if (icons.Remove(hwnd, out var icon)) icon?.Dispose();
         slots.Remove(hwnd);
         picked.Remove(hwnd);
         hiddenByUs.Remove(hwnd);
@@ -522,7 +531,7 @@ internal sealed class Engine : IDisposable
     public void BeginDrag(IntPtr tab, TabStrip from)
     {
         dragging = tab;
-        ghost = new DragGhost(Native.Title(tab), IconOf(tab), from.UiScale, ColourOf(tab));
+        ghost = new DragGhost(Native.Title(tab), IconOf(tab), from.UiScale, Palette.For(ColourOf(tab), Settings));
         ghost.MoveTo(Cursor.Position);
         ghost.Show();
     }
@@ -537,6 +546,16 @@ internal sealed class Engine : IDisposable
             dropStrip = t;
             if (t is not null) { t.DropHighlight = true; t.Reposition(); }
         }
+    }
+
+    /// <summary>The drag ended without a drop (the mouse capture was taken away): clean up, change nothing.</summary>
+    public void CancelDrag()
+    {
+        ghost?.Close();
+        ghost?.Dispose();
+        ghost = null;
+        if (dropStrip is not null) { dropStrip.DropHighlight = false; if (!dropStrip.IsDisposed) dropStrip.Reposition(); dropStrip = null; }
+        dragging = IntPtr.Zero;
     }
 
     private TabStrip? StripUnder(Point screen)
@@ -681,7 +700,21 @@ internal sealed class Engine : IDisposable
         menu.Show(screen);
     }
 
-    private static void BeginInvokeDispose(ContextMenuStrip m) => m.BeginInvoke(() => m.Dispose());
+    /// <summary>Dispose a closed tab menu and the colour dots drawn for it (menus do not dispose their item images).</summary>
+    private static void BeginInvokeDispose(ContextMenuStrip m) => m.BeginInvoke(() =>
+    {
+        static void Free(ToolStripItemCollection items)
+        {
+            foreach (ToolStripItem i in items)
+            {
+                if (i is ToolStripMenuItem mi && mi.HasDropDownItems) Free(mi.DropDownItems);
+                i.Image?.Dispose();
+                i.Image = null;
+            }
+        }
+        Free(m.Items);
+        m.Dispose();
+    });
 
     // ------------------------------------------------------------------ hotkeys, pause
 
@@ -727,7 +760,7 @@ internal sealed class Engine : IDisposable
             }).ToList();
             File.WriteAllText(HiddenFile, JsonSerializer.Serialize(list));
         }
-        catch (IOException) { /* best effort: the in-memory list still restores them on exit */ }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort: the in-memory list still restores them on exit */ }
     }
 
     private record HiddenEntry(long Hwnd, uint Pid, string Title, int L = 0, int T = 0, int R = 0, int B = 0, bool Max = false);
@@ -776,6 +809,7 @@ internal sealed class Engine : IDisposable
 
     public void Dispose()
     {
+        Palette.SystemChanged -= OnSystemThemeChanged;
         hoverTimer.Stop();
         foreach (var h in hooks) Native.UnhookWinEvent(h);
         hooks.Clear();

@@ -24,6 +24,23 @@ public class TabColorTests
                 var p = TabColors.Derive(TabColors.Parse(hex)!.Value, dark);
                 Assert.True(TabColors.Contrast(p.On, p.OnInk) >= 4.5, $"{name} active tab text ({(dark ? "dark" : "light")})");
                 Assert.True(TabColors.Contrast(p.Tab, p.TabInk) >= 4.5, $"{name} other tab text ({(dark ? "dark" : "light")})");
+                Assert.True(TabColors.Contrast(p.Hover, p.TabInk) >= 4.5, $"{name} hovered tab text ({(dark ? "dark" : "light")})");
+                // The bubble's gradient never washes the title out at the top or bottom.
+                Assert.True(TabColors.Contrast(p.OnTop, p.OnInk) >= 3.5, $"{name} active tab gradient top ({(dark ? "dark" : "light")})");
+                Assert.True(TabColors.Contrast(p.OnBottom, p.OnInk) >= 3.5, $"{name} active tab gradient bottom ({(dark ? "dark" : "light")})");
+            }
+    }
+
+    [Fact]
+    public void Bright_custom_colours_still_give_readable_tabs()
+    {
+        foreach (var hex in new[] { "#FDE047", "#FFFFFF", "#000000", "#22D3EE", "#A3E635", "#F472B6" })
+            foreach (bool dark in new[] { false, true })
+            {
+                var p = TabColors.Derive(TabColors.Parse(hex)!.Value, dark);
+                Assert.True(TabColors.Contrast(p.On, p.OnInk) >= 4.5, $"{hex} active");
+                Assert.True(TabColors.Contrast(p.Tab, p.TabInk) >= 4.5, $"{hex} other");
+                Assert.True(TabColors.Contrast(p.Hover, p.TabInk) >= 4.5, $"{hex} hover");
             }
     }
 

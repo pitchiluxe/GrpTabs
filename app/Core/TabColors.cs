@@ -3,7 +3,7 @@ using System.Globalization;
 namespace GrpTabs.Core;
 
 /// <summary>The colours of a tab strip, all derived from one chosen colour.</summary>
-public readonly record struct TabPalette(Color Tab, Color TabInk, Color Line, Color On, Color OnInk, Color Hover, Color Close);
+public readonly record struct TabPalette(Color Tab, Color TabInk, Color Line, Color On, Color OnInk, Color Hover, Color Close, Color OnTop, Color OnBottom);
 
 /// <summary>Tab colour choices and the arithmetic that turns one colour into a readable palette.</summary>
 public static class TabColors
@@ -83,14 +83,43 @@ public static class TabColors
         return Contrast(Color.White, bg) >= Contrast(dark, bg) ? Color.White : dark;
     }
 
-    /// <summary>A full palette from one colour: the active tab is the colour, the others a tint of it.</summary>
+    /// <summary>
+    /// A full palette from one colour. The active tab is a glossy bubble of the colour itself
+    /// (a gentle gradient from a lighter top to a deeper bottom); the other tabs are soft
+    /// tinted bubbles whose text is a deep shade of the same colour, so every tab reads as its colour.
+    /// </summary>
     public static TabPalette Derive(Color on, bool dark)
     {
         var bg = dark ? Color.FromArgb(32, 33, 44) : Color.White;
         // Other tabs keep enough of their colour to be told apart at a glance (rainbow tabs).
-        var tab = dark ? Mix(on, bg, 0.5) : Mix(on, bg, 0.7);
-        var hover = dark ? Mix(on, bg, 0.36) : Mix(on, bg, 0.56);
-        var line = dark ? Mix(on, bg, 0.25) : Mix(on, bg, 0.4);
-        return new TabPalette(tab, InkOn(tab), line, on, InkOn(on), hover, Color.FromArgb(196, 43, 28));
+        double tabT = dark ? 0.62 : 0.80, hoverT = dark ? 0.46 : 0.64;
+        var line = dark ? Mix(on, bg, 0.30) : Mix(on, bg, 0.50);
+        // Tinted ink (a deep shade of the tab's own colour) when it reads on both the tab and its hover
+        // state; otherwise white or near-black, whichever reads best on both.
+        var tint = dark ? Mix(on, Color.White, 0.84) : Mix(on, Color.Black, 0.58);
+        var inks = new[] { Color.White, Color.FromArgb(24, 22, 48) };
+        Color tab, hover, tabInk;
+        while (true)
+        {
+            tab = Mix(on, bg, tabT);
+            hover = Mix(on, bg, hoverT);
+            double Worst(Color ink) => Math.Min(Contrast(ink, tab), Contrast(ink, hover));
+            tabInk = Worst(tint) >= 4.5 ? tint : inks.MaxBy(Worst);
+            // Mid-tone colours (yellow or grey on dark) can sit where no ink suits them: move both
+            // states a little closer to the background until the title reads.
+            if (Worst(tabInk) >= 4.5 || hoverT >= 0.94) break;
+            hoverT += 0.02;
+            tabT = Math.Min(0.96, tabT + 0.02);
+        }
+        var onInk = InkOn(on);
+        // The gradient's top is only lightened as far as the text stays readable on it.
+        var onTop = on;
+        for (double t = 0.16; t > 0; t -= 0.02)
+        {
+            var c = Mix(on, Color.White, t);
+            if (Contrast(c, onInk) >= 3.6) { onTop = c; break; }
+        }
+        var onBottom = Mix(on, Color.Black, 0.14);
+        return new TabPalette(tab, tabInk, line, on, onInk, hover, Color.FromArgb(229, 72, 77), onTop, onBottom);
     }
 }

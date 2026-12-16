@@ -80,7 +80,10 @@ internal sealed class Tray : ApplicationContext
     public static void ApplySettings(Settings st)
     {
         if (current?.engine is null) return;
-        st.Save();
+        // A settings file that cannot be written (locked, read-only folder) must not crash GrpTabs:
+        // the crash handler would exit. Apply the settings anyway and say they were not saved.
+        try { st.Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notify("GrpTabs", $"Settings apply now but could not be saved: {ex.Message}"); }
         current.engine.Apply(st);
         current.icon.Visible = st.TrayIcon;
         current.updater.Start(st.CheckForUpdates);
@@ -106,7 +109,16 @@ internal sealed class Tray : ApplicationContext
         bool wasVisible = current.icon.Visible;
         current.icon.Visible = true;
         current.icon.ShowBalloonTip(6000, title, text, ToolTipIcon.Info);
-        if (!wasVisible) Task.Delay(8000).ContinueWith(_ => current.invoker.BeginInvoke(() => current.icon.Visible = CurrentSettings.TrayIcon));
+        if (!wasVisible)
+        {
+            var tray = current;
+            Task.Delay(8000).ContinueWith(_ =>
+            {
+                // GrpTabs may have exited in the meantime: an exception here, on a pool thread, would reach the crash handler.
+                try { if (!tray.invoker.IsDisposed && tray.invoker.IsHandleCreated) tray.invoker.BeginInvoke(() => { if (current == tray) tray.icon.Visible = CurrentSettings.TrayIcon; }); }
+                catch (Exception) { }
+            });
+        }
     }
 
     public static void ShutdownEngine()
@@ -125,6 +137,9 @@ internal sealed class Tray : ApplicationContext
         icon.Visible = false;
         icon.Dispose();
         settingsForm?.Close();
+        Palette.Unwatch();
+        invoker.Dispose();
+        current = null;
         base.ExitThreadCore();
     }
 }

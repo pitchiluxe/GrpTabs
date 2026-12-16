@@ -153,15 +153,20 @@ internal sealed class TabStrip : Form
             DropHighlight, hoverTab, hoverClose, active, string.Join(',', Tabs.Select(t => $"{t}:{engine.ColourOf(t).ToArgb()}:{Native.Title(t)}")));
     }
 
-    private Font? font;
+    private Font? font, boldFont;
     private float fontScale;
-    private Font TabFont
+    private Font TabFont { get { EnsureFonts(); return font!; } }
+    /// <summary>The active tab's title is semibold; tabs are measured with it so the title fits either way.</summary>
+    private Font ActiveFont { get { EnsureFonts(); return boldFont!; } }
+
+    private void EnsureFonts()
     {
-        get
-        {
-            if (font is null || Math.Abs(fontScale - UiScale) > 0.01f) { font?.Dispose(); font = new Font("Segoe UI", 9f * UiScale, GraphicsUnit.Point); fontScale = UiScale; }
-            return font;
-        }
+        if (font is not null && boldFont is not null && Math.Abs(fontScale - UiScale) <= 0.01f) return;
+        font?.Dispose();
+        boldFont?.Dispose();
+        font = new Font("Segoe UI", 9f * UiScale, GraphicsUnit.Point);
+        boldFont = new Font("Segoe UI Semibold", 9f * UiScale, GraphicsUnit.Point);
+        fontScale = UiScale;
     }
 
     private static readonly Bitmap Measure = new(1, 1);
@@ -176,14 +181,15 @@ internal sealed class TabStrip : Form
         int closeSz = (int)(16 * UiScale);
         foreach (var hwnd in Tabs)
         {
-            int text = (int)Math.Ceiling(g.MeasureString(Native.Title(hwnd), TabFont).Width);
+            int text = (int)Math.Ceiling(g.MeasureString(Native.Title(hwnd), ActiveFont).Width);
             int extra = (int)((st.ShowIcons ? 40 : 22) * UiScale) + (st.CloseButtons ? closeSz + (int)(4 * UiScale) : 0);
             int w = Math.Clamp(text + extra, minW, maxW);
             if (x + w > maxWidth && layout.Count > 0) w = Math.Max(minW, maxWidth - x);
             var box = new Rectangle(x, 0, w, h);
-            var close = st.CloseButtons ? new Rectangle(box.Right - closeSz - (int)(7 * UiScale), (h - closeSz) / 2 + (int)(1 * UiScale), closeSz, closeSz) : Rectangle.Empty;
+            // Centred on the bubble, which leaves a little room below it for its shadow.
+            var close = st.CloseButtons ? new Rectangle(box.Right - closeSz - (int)(7 * UiScale), (int)((h - 2 * UiScale - closeSz) / 2), closeSz, closeSz) : Rectangle.Empty;
             layout.Add((hwnd, box, close));
-            x += w + (int)(2 * UiScale);
+            x += w + (int)(4 * UiScale);
         }
     }
 
@@ -197,20 +203,26 @@ internal sealed class TabStrip : Form
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         var active = engine.ActiveOf(Target);
-        int r = (int)(8 * UiScale);
         using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+        int bottom = size.Height - (int)Math.Round(3 * UiScale);
+        if (DropHighlight)
+        {
+            // Drop target: a soft glow of the active tab's colour behind all the tabs.
+            var c = engine.ColourOf(active);
+            using var glow = TabPainter.Bubble(new RectangleF(1, 1, size.Width - 2, size.Height - 2), 10 * UiScale);
+            using (var fill = new SolidBrush(Color.FromArgb(56, c))) g.FillPath(fill, glow);
+            using (var pen = new Pen(c, 2 * UiScale)) g.DrawPath(pen, glow);
+        }
         foreach (var (hwnd, box, close) in layout)
         {
             if (box.Left >= size.Width) break;
             bool on = hwnd == active;
+            bool hover = hwnd == hoverTab;
             var pal = Palette.For(engine.ColourOf(hwnd), st);
-            int inset = on ? 0 : (int)(2 * UiScale);
-            var rect = new Rectangle(box.X, box.Y + inset, Math.Min(box.Width, size.Width - box.X - 1), box.Height - inset);
-            using (var path = Rounded(rect, r))
-            {
-                using (var fill = new SolidBrush(on ? pal.On : hwnd == hoverTab ? pal.Hover : pal.Tab)) g.FillPath(fill, path);
-                using (var pen = new Pen(on ? pal.On : pal.Line, Math.Max(1f, UiScale))) g.DrawPath(pen, path);
-            }
+            // The active bubble stands a little taller than the others.
+            int top = (int)Math.Round((on ? 1 : 3) * UiScale);
+            var rect = new Rectangle(box.X, top, Math.Min(box.Width, size.Width - box.X - 1), bottom - top);
+            TabPainter.Draw(g, rect, pal, on, hover, UiScale);
             int pad = (int)(10 * UiScale);
             int textLeft = rect.X + pad;
             if (st.ShowIcons)
@@ -219,37 +231,12 @@ internal sealed class TabStrip : Form
                 if (engine.IconOf(hwnd) is { } icon) g.DrawImage(icon, rect.X + pad, rect.Y + (rect.Height - sz) / 2, sz, sz);
                 textLeft += sz + (int)(6 * UiScale);
             }
-            bool showClose = st.CloseButtons && (on || hwnd == hoverTab);
+            bool showClose = st.CloseButtons && (on || hover);
             int textRight = (st.CloseButtons ? close.Left - (int)(2 * UiScale) : rect.Right - pad / 2);
             using (var ink = new SolidBrush(on ? pal.OnInk : pal.TabInk))
-                g.DrawString(Native.Title(hwnd), TabFont, ink, new RectangleF(textLeft, rect.Y, Math.Max(1, textRight - textLeft), rect.Height), fmt);
-            if (showClose)
-            {
-                var c = close;
-                bool overClose = hoverClose && hwnd == hoverTab;
-                if (overClose) using (var bg = new SolidBrush(pal.Close)) g.FillEllipse(bg, c);
-                using var pen = new Pen(overClose ? Color.White : on ? pal.OnInk : pal.TabInk, Math.Max(1.2f, 1.4f * UiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                float m = c.Width * 0.3f;
-                g.DrawLine(pen, c.Left + m, c.Top + m, c.Right - m, c.Bottom - m);
-                g.DrawLine(pen, c.Right - m, c.Top + m, c.Left + m, c.Bottom - m);
-            }
+                g.DrawString(Native.Title(hwnd), on ? ActiveFont : TabFont, ink, new RectangleF(textLeft, rect.Y, Math.Max(1, textRight - textLeft), rect.Height), fmt);
+            if (showClose) TabPainter.DrawClose(g, close, pal, on, hoverClose && hover, UiScale);
         }
-        if (DropHighlight)
-        {
-            using var pen = new Pen(engine.ColourOf(active), 2 * UiScale);
-            g.DrawRectangle(pen, 1, 1, size.Width - 3, size.Height - 3);
-        }
-    }
-
-    private static GraphicsPath Rounded(Rectangle r, int radius)
-    {
-        var p = new GraphicsPath();
-        int d = Math.Max(2, radius * 2);
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
-        p.CloseFigure();
-        return p;
     }
 
     public IntPtr TabAt(Point client) => layout.FirstOrDefault(l => l.Box.Contains(client)).Hwnd;
@@ -332,6 +319,21 @@ internal sealed class TabStrip : Form
         else if (e.Button == MouseButtons.Right && tab != IntPtr.Zero) engine.ShowTabMenu(this, tab, Cursor.Position);
     }
 
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        // A normal drop ends the drag in OnMouseUp, in this same message. If the drag is still
+        // going once the queue has moved on, the capture was taken away: cancel the drag.
+        if (!dragging || !IsHandleCreated) return;
+        BeginInvoke(() =>
+        {
+            if (!dragging || Capture) return;
+            dragging = false;
+            downTab = IntPtr.Zero;
+            engine.CancelDrag();
+        });
+    }
+
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
@@ -348,7 +350,7 @@ internal sealed class TabStrip : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { font?.Dispose(); image?.Dispose(); tip.Dispose(); }
+        if (disposing) { font?.Dispose(); boldFont?.Dispose(); image?.Dispose(); tip.Dispose(); }
         base.Dispose(disposing);
     }
 }
@@ -403,14 +405,14 @@ internal sealed class DragGhost : Form
     private readonly string title;
     private readonly Image? icon;
     private readonly float scale;
-    private readonly Color color;
+    private readonly TabPalette pal;
 
-    public DragGhost(string title, Image? icon, float scale, Color color)
+    public DragGhost(string title, Image? icon, float scale, TabPalette pal)
     {
         this.title = title;
         this.icon = icon;
         this.scale = scale;
-        this.color = color;
+        this.pal = pal;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -441,23 +443,16 @@ internal sealed class DragGhost : Form
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            using (var path = new GraphicsPath())
-            {
-                int d = (int)(16 * scale);
-                path.AddArc(0, 0, d, d, 180, 90); path.AddArc(Width - d - 1, 0, d, d, 270, 90);
-                path.AddArc(Width - d - 1, Height - d - 1, d, d, 0, 90); path.AddArc(0, Height - d - 1, d, d, 90, 90);
-                path.CloseFigure();
-                using var fill = new SolidBrush(color);
-                g.FillPath(fill, path);
-            }
+            TabPainter.Draw(g, new Rectangle(0, 0, Width - 1, Height - (int)Math.Round(3 * scale)), pal, true, false, scale);
             int x = (int)(10 * scale), sz = (int)(16 * scale);
-            if (icon is not null) { g.DrawImage(icon, x, (Height - sz) / 2, sz, sz); x += sz + (int)(6 * scale); }
-            using var f = new Font("Segoe UI", 9f * scale, FontStyle.Bold, GraphicsUnit.Point);
+            int bubble = Height - (int)Math.Round(3 * scale);
+            if (icon is not null) { g.DrawImage(icon, x, (bubble - sz) / 2, sz, sz); x += sz + (int)(6 * scale); }
+            using var f = new Font("Segoe UI Semibold", 9f * scale, GraphicsUnit.Point);
             using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
-            using var ink = new SolidBrush(TabColors.InkOn(color));
-            g.DrawString(title, f, ink, new RectangleF(x, 0, Width - x - 6, Height), fmt);
+            using var ink = new SolidBrush(pal.OnInk);
+            g.DrawString(title, f, ink, new RectangleF(x, 0, Width - x - 8 * scale, bubble), fmt);
         }
-        Layered.Present(Handle, bmp, Location, 225);
+        Layered.Present(Handle, bmp, Location, 235);
     }
 
     public void MoveTo(Point screen)

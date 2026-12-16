@@ -506,40 +506,44 @@ internal sealed class PreviewPanel : Panel
     {
         var s = st();
         var basePal = Palette.For(s);
+        bool dark = Palette.IsDark(s.Theme);
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         using (var hatch = new HatchBrush(HatchStyle.WideUpwardDiagonal, Color.FromArgb(230, 233, 242), Color.FromArgb(240, 242, 248))) g.FillRectangle(hatch, ClientRectangle);
-        using (var win = new SolidBrush(Color.White)) g.FillRectangle(win, 14, 40, Width - 28, Height - 40);
-        using (var border = new Pen(Color.FromArgb(198, 201, 218))) g.DrawRectangle(border, 14, 40, Width - 29, Height - 41);
+        // The window under the tabs follows the theme, so the preview shows the tabs as they will look.
+        using (var win = new SolidBrush(dark ? Color.FromArgb(32, 33, 44) : Color.White)) g.FillRectangle(win, 14, 42, Width - 28, Height - 42);
+        using (var border = new Pen(dark ? Color.FromArgb(60, 62, 80) : Color.FromArgb(198, 201, 218))) g.DrawRectangle(border, 14, 42, Width - 29, Height - 43);
         int alpha = (int)(255 * s.IdleOpacity / 100.0);
         string[] titles = { "Notepad", "Windows PowerShell", "Active Directory Users and Computers" };
         int x = 26;
         using var font = new Font("Segoe UI", 9f);
+        using var bold = new Font("Segoe UI Semibold", 9f);
         for (int i = 0; i < titles.Length; i++)
         {
             bool on = i == 0;
             var pal = s.TabColor == "" ? Palette.For(TabColors.RainbowColor(i), s) : basePal;
-            int w = Math.Min(s.TabWidth, TextRenderer.MeasureText(titles[i], font).Width + (s.ShowIcons ? 40 : 22) + (s.CloseButtons && on ? 22 : 0));
-            var r = new Rectangle(x, on ? 12 : 14, w, on ? 28 : 26);
-            using var path = new GraphicsPath();
-            path.AddArc(r.X, r.Y, 16, 16, 180, 90);
-            path.AddArc(r.Right - 16, r.Y, 16, 16, 270, 90);
-            path.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
-            path.CloseFigure();
-            using (var b = new SolidBrush(Color.FromArgb(alpha, on ? pal.On : pal.Tab))) g.FillPath(b, path);
-            using (var edge = new Pen(Color.FromArgb(alpha, on ? pal.On : pal.Line))) g.DrawPath(edge, path);
+            int w = Math.Min(s.TabWidth, TextRenderer.MeasureText(titles[i], bold).Width + (s.ShowIcons ? 40 : 22) + (s.CloseButtons && on ? 22 : 0));
+            w = Math.Min(w, Width - 14 - x);
+            if (w < 30) break;
+            var r = new Rectangle(x, on ? 12 : 14, w, on ? 27 : 25);
+            TabPainter.Draw(g, r, pal, on, false, 1f, alpha);
+            Color Ink(Color c) => Color.FromArgb(alpha, c);
             int tx = r.X + 10;
-            if (s.ShowIcons) { using var ib = new SolidBrush(on ? pal.OnInk : pal.On); g.FillRectangle(ib, tx, r.Y + r.Height / 2 - 7, 14, 14); tx += 20; }
-            int right = r.Right - 4 - (s.CloseButtons && on ? 20 : 0);
-            TextRenderer.DrawText(g, titles[i], font, new Rectangle(tx, r.Y, right - tx, r.Height), on ? pal.OnInk : pal.TabInk, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            if (s.CloseButtons && on)
+            if (s.ShowIcons)
             {
-                using var pen = new Pen(pal.OnInk, 1.4f);
-                int cx = r.Right - 16, cy = r.Y + r.Height / 2;
-                g.DrawLine(pen, cx - 4, cy - 4, cx + 4, cy + 4);
-                g.DrawLine(pen, cx + 4, cy - 4, cx - 4, cy + 4);
+                // A stand-in app icon: a small rounded square.
+                using var ib = new SolidBrush(Ink(on ? pal.OnInk : pal.On));
+                using var ip = TabPainter.Bubble(new RectangleF(tx, r.Y + r.Height / 2f - 7, 14, 14), 3);
+                g.FillPath(ib, ip);
+                tx += 20;
             }
-            x += w + 3;
+            int right = r.Right - 6 - (s.CloseButtons && on ? 20 : 0);
+            using (var ink = new SolidBrush(Ink(on ? pal.OnInk : pal.TabInk)))
+            using (var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center })
+                g.DrawString(titles[i], on ? bold : font, ink, new RectangleF(tx, r.Y, Math.Max(1, right - tx), r.Height), fmt);
+            if (s.CloseButtons && on) TabPainter.DrawClose(g, new Rectangle(r.Right - 23, r.Y + r.Height / 2 - 8, 16, 16), pal, true, false, 1f);
+            x += w + 4;
         }
     }
 }
