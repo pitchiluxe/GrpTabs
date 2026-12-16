@@ -214,9 +214,35 @@ internal sealed class SettingsForm : Form
 
         var u = Card("Updates");
         u.Add(Check("Automatically check for updates", pending.CheckForUpdates, v => { pending.CheckForUpdates = v; Changed(); }, "Checks GitHub at start and every six hours, downloads in the background and notifies you."));
-        u.Add(Note($"Installed version {updater.CurrentVersion}. {updateStatus}"));
-        var check = Btn("Check for updates now");
-        check.Click += async (_, _) => { check.Enabled = false; updateStatus = await updater.CheckAsync(true); Draw(); };
+        u.Add(Note($"Installed version {updater.CurrentVersion}."));
+        // The answer of the last check, on its own line and coloured, so a check never looks like it did nothing.
+        if (updater.Checking) u.Add(Note("Checking GitHub for updates...", Palette.Indigo));
+        else if (updateStatus.Length > 0)
+        {
+            var colour = updater.LastOutcome switch
+            {
+                UpdateOutcome.UpToDate => Color.FromArgb(21, 128, 61),
+                UpdateOutcome.Ready => Palette.Indigo,
+                UpdateOutcome.Failed => Color.FromArgb(185, 28, 28),
+                _ => Palette.Ink,
+            };
+            string when = updater.LastChecked is { } t && updater.LastOutcome != UpdateOutcome.Failed ? $" Checked at {t:t}." : "";
+            var status = Note((updater.LastOutcome == UpdateOutcome.UpToDate ? "\u2713 " : "") + updateStatus + when, colour);
+            status.Font = new Font(Font, FontStyle.Bold);
+            u.Add(status);
+        }
+        var check = Btn(updater.Checking ? "Checking..." : "Check for updates now");
+        check.Enabled = !updater.Checking;
+        check.Click += async (_, _) =>
+        {
+            var task = updater.CheckAsync(true);
+            if (!task.IsCompleted) Draw();   // show "Checking..." straight away
+            var text = await task;
+            // Settings may have been closed while GrpTabs waited for GitHub: drawing then would crash the app.
+            if (IsDisposed || Disposing) return;
+            updateStatus = text;
+            if (page == Page.General) Draw();
+        };
         var restart = Btn($"Restart to update to {updater.ReadyVersion}", primary: true);
         restart.Visible = updater.ReadyVersion is not null;
         restart.Click += (_, _) => updater.RestartToUpdate();

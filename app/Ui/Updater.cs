@@ -15,7 +15,6 @@ internal sealed class Updater
     private readonly UpdateManager? mgr;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 6 * 60 * 60 * 1000 };
     private UpdateInfo? ready;
-    private bool busy;
 
     public event Action? StateChanged;
     public string? ReadyVersion => ready?.TargetFullRelease.Version.ToString();
@@ -36,29 +35,45 @@ internal sealed class Updater
         if (auto && Installed) _ = CheckAsync(false);
     }
 
-    /// <summary>Checks GitHub; returns a sentence for the settings window. Interactive checks report "up to date" too.</summary>
-    public async Task<string> CheckAsync(bool interactive)
+    /// <summary>How the last check ended, for the colour of its sentence in Settings.</summary>
+    public UpdateOutcome LastOutcome { get; private set; } = UpdateOutcome.None;
+    public DateTime? LastChecked { get; private set; }
+    public bool Checking => running is not null;
+    private Task<string>? running;
+
+    /// <summary>
+    /// Checks GitHub; returns a sentence for the settings window. Interactive checks report "up to date" too.
+    /// A check asked for while one is already running (the one at start, say) waits for that one's answer.
+    /// </summary>
+    public Task<string> CheckAsync(bool interactive)
     {
-        if (mgr is null || !mgr.IsInstalled) return "Updates work in the installed app (this copy runs from a build folder).";
-        if (busy) return "Already checking for updates.";
-        if (ready is not null) return $"GrpTabs {ReadyVersion} is ready: restart to install it.";
-        busy = true;
+        if (mgr is null || !mgr.IsInstalled) { LastOutcome = UpdateOutcome.NotInstalled; return Task.FromResult("Updates work in the installed app (this copy runs from a build folder)."); }
+        if (ready is not null) { LastOutcome = UpdateOutcome.Ready; return Task.FromResult($"GrpTabs {ReadyVersion} is ready: restart to install it."); }
+        if (running is { } r) return interactive ? r : Task.FromResult("");
+        running = RunCheckAsync(interactive);
+        return running;
+    }
+
+    private async Task<string> RunCheckAsync(bool interactive)
+    {
         try
         {
-            var info = await mgr.CheckForUpdatesAsync();
-            if (info is null) return $"GrpTabs {CurrentVersion} is up to date.";
+            var info = await mgr!.CheckForUpdatesAsync();
+            LastChecked = DateTime.Now;
+            if (info is null) { LastOutcome = UpdateOutcome.UpToDate; return $"GrpTabs {CurrentVersion} is the latest version."; }
             await mgr.DownloadUpdatesAsync(info);
             ready = info;
+            LastOutcome = UpdateOutcome.Ready;
             StateChanged?.Invoke();
             Tray.Notify("GrpTabs update ready", $"Version {ReadyVersion} is downloaded. Click here or choose Restart to update in the tray menu.", () => RestartToUpdate());
             return $"GrpTabs {ReadyVersion} is ready: restart to install it.";
         }
         catch (Exception ex)
         {
-            if (interactive) return $"Could not check for updates: {ex.Message}";
-            return "";
+            LastOutcome = UpdateOutcome.Failed;
+            return $"Could not check for updates: {ex.Message}";
         }
-        finally { busy = false; }
+        finally { running = null; }
     }
 
     /// <summary>Close GrpTabs cleanly (every hidden window shown again), install and start the new version.</summary>
@@ -76,3 +91,5 @@ internal sealed class Updater
         try { mgr.WaitExitThenApplyUpdates(ready.TargetFullRelease, silent: true, restart: false); } catch (Exception) { }
     }
 }
+
+public enum UpdateOutcome { None, UpToDate, Ready, Failed, NotInstalled }
